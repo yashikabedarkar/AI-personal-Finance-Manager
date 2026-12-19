@@ -1,0 +1,393 @@
+
+Copy
+
+# =============================================================
+# AI-Powered Personal Finance Manager – Streamlit GUI
+# Run: streamlit run app.py
+# =============================================================
+ 
+import streamlit as st
+import pandas as pd
+import numpy as np
+import joblib
+import json
+import os
+ 
+# ─────────────────────────────────────────────
+# PAGE CONFIG
+# ─────────────────────────────────────────────
+st.set_page_config(
+    page_title="AI Finance Manager",
+    page_icon="💰",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+ 
+# ─────────────────────────────────────────────
+# CSS
+# ─────────────────────────────────────────────
+st.markdown("""
+<style>
+    @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap');
+    html, body, [class*="css"] { font-family: 'Space Grotesk', sans-serif; }
+ 
+    .main-header {
+        background: linear-gradient(135deg, #1a1a2e, #16213e, #0f3460);
+        padding: 2rem; border-radius: 16px;
+        text-align: center; margin-bottom: 2rem; color: white;
+    }
+    .main-header h1 { font-size: 2.4rem; font-weight: 700; margin: 0; }
+    .main-header p  { color: #a0aec0; margin: 0.4rem 0 0; }
+ 
+    .metric-card {
+        background: linear-gradient(135deg, #1a1a2e, #16213e);
+        border: 1px solid #0f3460; border-radius: 12px;
+        padding: 1.2rem; text-align: center; color: white;
+    }
+    .metric-card h3 {
+        font-size: 0.8rem; color: #a0aec0; margin: 0 0 0.5rem;
+        text-transform: uppercase; letter-spacing: 1px;
+    }
+    .metric-card p { font-size: 1.8rem; font-weight: 700; margin: 0; }
+ 
+    .advice-box {
+        background: linear-gradient(135deg, #2d3748, #1a202c);
+        border-left: 4px solid #667eea;
+        border-radius: 8px; padding: 1rem 1.4rem;
+        margin: 0.4rem 0; color: #e2e8f0;
+    }
+    .section-title {
+        font-size: 1.15rem; font-weight: 700;
+        border-bottom: 2px solid #0f3460;
+        padding-bottom: 0.4rem; margin-bottom: 1rem; color: #667eea;
+    }
+    div[data-testid="stButton"] button {
+        background: linear-gradient(135deg, #667eea, #764ba2);
+        color: white; border: none; border-radius: 8px;
+        font-weight: 600; padding: 0.6rem 2rem; width: 100%;
+    }
+</style>
+""", unsafe_allow_html=True)
+ 
+# ─────────────────────────────────────────────
+# LOAD MODELS
+# ─────────────────────────────────────────────
+@st.cache_resource
+def load_all():
+    base = "models"
+    targets = [
+        'financial_stress_level', 'savings_goal_met',
+        'cash_flow_status', 'financial_advice_score',
+    ]
+    models = {}
+    for t in targets:
+        p = os.path.join(base, f"{t}_model.pkl")
+        if os.path.exists(p):
+            models[t] = joblib.load(p)
+ 
+    scaler    = joblib.load(os.path.join(base, "scaler.pkl"))          if os.path.exists(os.path.join(base, "scaler.pkl"))          else None
+    encoders  = joblib.load(os.path.join(base, "label_encoders.pkl")) if os.path.exists(os.path.join(base, "label_encoders.pkl")) else {}
+    feat_cols = joblib.load(os.path.join(base, "feature_cols.pkl"))   if os.path.exists(os.path.join(base, "feature_cols.pkl"))   else []
+ 
+    meta = {}
+    mp = os.path.join(base, "metadata.json")
+    if os.path.exists(mp):
+        with open(mp) as f:
+            meta = json.load(f)
+ 
+    return models, scaler, encoders, feat_cols, meta
+ 
+ 
+# ─────────────────────────────────────────────
+# HEADER
+# ─────────────────────────────────────────────
+st.markdown("""
+<div class="main-header">
+    <h1>💰 AI Personal Finance Manager</h1>
+    <p>Financial Stress Predictor • Savings Tracker • Smart Advice Engine</p>
+</div>
+""", unsafe_allow_html=True)
+ 
+# ─────────────────────────────────────────────
+# SIDEBAR
+# ─────────────────────────────────────────────
+with st.sidebar:
+    st.markdown("### 🤖 Model Status")
+    if os.path.exists("models"):
+        for f in os.listdir("models"):
+            if f.endswith(".pkl") and "model" in f:
+                label = f.replace("_model.pkl", "").replace("_", " ").title()
+                st.success(f"✅ {label}")
+ 
+        mp = "models/metadata.json"
+        if os.path.exists(mp):
+            with open(mp) as mf:
+                meta_s = json.load(mf)
+            st.markdown("---")
+            st.markdown("### 📊 Model Scores")
+            for tgt, res in meta_s.get("results", {}).items():
+                short = tgt.replace("_", " ").title()
+                if res["type"] == "classification":
+                    st.metric(short, f"{res['test_accuracy']:.2%}", "Test Accuracy")
+                else:
+                    st.metric(short, f"{res['test_r2']:.4f}", "R² Score")
+    else:
+        st.warning("⚠️ Run finance_ml_model.py first.")
+ 
+    st.markdown("---")
+    st.info("1. Run `finance_ml_model.py`\n2. Then `streamlit run app.py`")
+ 
+# ─────────────────────────────────────────────
+# TABS
+# ─────────────────────────────────────────────
+tab1, tab2, tab3 = st.tabs(["🔮 Predict", "📊 Dashboard", "ℹ️ About"])
+ 
+# ════════════════════════════════════════════
+# TAB 1 – PREDICT
+# ════════════════════════════════════════════
+with tab1:
+    st.markdown('<div class="section-title">Enter Your Financial Details</div>', unsafe_allow_html=True)
+ 
+    c1, c2, c3 = st.columns(3)
+ 
+    with c1:
+        st.markdown("**💵 Income & Savings**")
+        monthly_income        = st.number_input("Monthly Income (₹)", 5000, 500000, 50000, step=1000)
+        monthly_expense_total = st.number_input("Total Monthly Expenses (₹)", 1000, 400000, 35000, step=500)
+        actual_savings        = st.number_input("Actual Savings (₹)", 0, 200000, 8000, step=500)
+        savings_rate          = st.slider("Savings Rate (%)", 0.0, 100.0, 15.0, 0.5)
+        budget_goal           = st.number_input("Budget Goal (₹)", 0, 200000, 10000, step=500)
+ 
+    with c2:
+        st.markdown("**💳 Debt & Credit**")
+        credit_score          = st.slider("Credit Score", 300, 900, 700)
+        debt_to_income_ratio  = st.slider("Debt-to-Income Ratio", 0.0, 1.0, 0.3, 0.01)
+        loan_payment          = st.number_input("Monthly Loan Payment (₹)", 0, 100000, 5000, step=500)
+        subscription_services = st.number_input("Subscription Services (₹/mo)", 0, 10000, 999, step=100)
+        emergency_fund        = st.number_input("Emergency Fund (₹)", 0, 1000000, 50000, step=1000)
+ 
+    with c3:
+        st.markdown("**📈 Spending & Category**")
+        transaction_count      = st.slider("Monthly Transactions", 1, 200, 40)
+        fraud_flag             = st.selectbox("Fraud Detected?", [0, 1], format_func=lambda x: "No" if x == 0 else "Yes")
+        discretionary_spending = st.number_input("Discretionary Spending (₹)", 0, 100000, 8000, step=500)
+        essential_spending     = st.number_input("Essential Spending (₹)", 0, 200000, 20000, step=500)
+        investment_amount      = st.number_input("Investment Amount (₹)", 0, 200000, 5000, step=500)
+        rent_or_mortgage       = st.number_input("Rent / Mortgage (₹)", 0, 100000, 12000, step=500)
+ 
+    col_cat1, col_cat2 = st.columns(2)
+    with col_cat1:
+        income_type        = st.selectbox("Income Type", ["Salaried", "Freelance", "Business", "Part-time", "Unemployed"])
+        financial_scenario = st.selectbox("Financial Scenario", ["Stable", "Growing", "Declining", "Crisis", "Recovery"])
+    with col_cat2:
+        category = st.selectbox("Spending Category", ["Essential", "Discretionary", "Investment", "Debt", "Mixed"])
+ 
+    st.markdown("---")
+    predict_btn = st.button("🔮 Predict My Financial Health")
+ 
+    if predict_btn:
+        try:
+            models, scaler, encoders, feat_cols, meta = load_all()
+        except Exception as e:
+            st.error(f"Could not load models: {e}")
+            st.stop()
+ 
+        if not models or scaler is None:
+            st.error("No trained models found. Please run finance_ml_model.py first.")
+            st.stop()
+ 
+        # Build raw dict
+        raw = {
+            'monthly_income':          monthly_income,
+            'monthly_expense_total':   monthly_expense_total,
+            'savings_rate':            savings_rate,
+            'budget_goal':             budget_goal,
+            'financial_scenario':      financial_scenario,
+            'credit_score':            credit_score,
+            'debt_to_income_ratio':    debt_to_income_ratio,
+            'loan_payment':            loan_payment,
+            'investment_amount':       investment_amount,
+            'subscription_services':   subscription_services,
+            'emergency_fund':          emergency_fund,
+            'transaction_count':       transaction_count,
+            'fraud_flag':              fraud_flag,
+            'discretionary_spending':  discretionary_spending,
+            'essential_spending':      essential_spending,
+            'income_type':             income_type,
+            'rent_or_mortgage':        rent_or_mortgage,
+            'category':                category,
+            'actual_savings':          actual_savings,
+        }
+ 
+        # Encode categoricals
+        for col in ['financial_scenario', 'income_type', 'category']:
+            if col in encoders:
+                le = encoders[col]
+                val = raw[col]
+                raw[col] = int(le.transform([val])[0]) if val in le.classes_ else 0
+ 
+        # Feature engineering
+        raw['expense_to_income_ratio'] = raw['monthly_expense_total'] / (raw['monthly_income'] + 1)
+        raw['savings_to_income_ratio'] = raw['actual_savings'] / (raw['monthly_income'] + 1)
+        raw['loan_burden']             = raw['loan_payment'] / (raw['monthly_income'] + 1)
+        raw['has_emergency_fund']      = 1 if raw['emergency_fund'] > 0 else 0
+        raw['net_cash']                = raw['monthly_income'] - raw['monthly_expense_total']
+        raw['investment_ratio']        = raw['investment_amount'] / (raw['monthly_income'] + 1)
+        raw['discretionary_ratio']     = raw['discretionary_spending'] / (raw['monthly_expense_total'] + 1)
+ 
+        # Encode any remaining label-encoded columns
+        for col in feat_cols:
+            if col in encoders and col not in raw:
+                raw[col] = 0
+ 
+        # Build aligned feature row
+        row = {col: raw.get(col, 0) for col in feat_cols}
+        X_input = pd.DataFrame([row])
+        X_scaled_input = scaler.transform(X_input)
+ 
+        # Predict
+        preds = {}
+        for t, m in models.items():
+            try:
+                preds[t] = m.predict(X_scaled_input)[0]
+            except Exception as ex:
+                preds[t] = f"Error: {ex}"
+ 
+        # Decode label-encoded predictions
+        def decode(target, val):
+            if target in encoders:
+                le = encoders[target]
+                try:
+                    return le.inverse_transform([int(float(val))])[0]
+                except Exception:
+                    pass
+            return str(val)
+ 
+        stress    = decode('financial_stress_level', preds.get('financial_stress_level', 'N/A'))
+        cash_flow = decode('cash_flow_status',       preds.get('cash_flow_status', 'N/A'))
+        sav_raw   = preds.get('savings_goal_met', 0)
+        sav_label = "Yes ✅" if str(sav_raw) in ['1', '1.0', 'True'] else "No ❌"
+        adv_score = preds.get('financial_advice_score', 0)
+        try:
+            adv_score = round(float(adv_score), 2)
+        except Exception:
+            adv_score = "N/A"
+ 
+        # ── Display ──
+        st.markdown("---")
+        st.markdown("## 📊 Your Financial Health Report")
+ 
+        stress_color = {"LOW": "#48bb78", "MEDIUM": "#ecc94b", "HIGH": "#fc8181"}.get(
+            stress.upper(), "#a0aec0"
+        )
+ 
+        m1, m2, m3, m4 = st.columns(4)
+        with m1:
+            st.markdown(f"""<div class="metric-card">
+                <h3>Stress Level</h3>
+                <p style="color:{stress_color}">{stress}</p>
+            </div>""", unsafe_allow_html=True)
+        with m2:
+            st.markdown(f"""<div class="metric-card">
+                <h3>Savings Goal Met</h3>
+                <p>{sav_label}</p>
+            </div>""", unsafe_allow_html=True)
+        with m3:
+            st.markdown(f"""<div class="metric-card">
+                <h3>Cash Flow</h3>
+                <p>{cash_flow}</p>
+            </div>""", unsafe_allow_html=True)
+        with m4:
+            st.markdown(f"""<div class="metric-card">
+                <h3>Advice Score</h3>
+                <p>{adv_score}</p>
+            </div>""", unsafe_allow_html=True)
+ 
+        # Key Ratios
+        st.markdown("### 💡 Key Financial Ratios")
+        r1, r2, r3 = st.columns(3)
+        with r1:
+            st.metric("Expense Ratio", f"{(monthly_expense_total / max(monthly_income,1))*100:.1f}%", "Keep below 70%")
+        with r2:
+            st.metric("Net Cash Flow", f"₹{monthly_income - monthly_expense_total:,}", "Monthly surplus")
+        with r3:
+            st.metric("Emergency Fund (months)", f"{emergency_fund / max(monthly_expense_total,1):.1f}", "Target: 6 months")
+ 
+        # Advice
+        st.markdown("### 🧠 Personalised Financial Advice")
+        tips = []
+        exp_ratio = monthly_expense_total / max(monthly_income, 1)
+ 
+        if exp_ratio > 0.8:
+            tips.append("⚠️ Expenses exceed 80% of income. Review and cut discretionary spending immediately.")
+        elif exp_ratio > 0.6:
+            tips.append("🔶 Expenses are 60–80% of income. Identify 2–3 areas to reduce spending.")
+        if savings_rate < 10:
+            tips.append("💰 Savings rate below 10%. Target at least 20% using the 50/30/20 rule.")
+        if credit_score < 650:
+            tips.append("📉 Credit score below 650. Pay bills on time and reduce credit card utilization.")
+        if debt_to_income_ratio > 0.4:
+            tips.append("🏦 Debt-to-income ratio above 40%. Focus on paying down high-interest debt first.")
+        if emergency_fund < monthly_expense_total * 3:
+            tips.append("🛡️ Emergency fund is too low. Build it to cover at least 3–6 months of expenses.")
+        if investment_amount == 0:
+            tips.append("📈 No investments detected. Even a small monthly SIP can grow significantly over time.")
+        if not tips:
+            tips.append("🎉 Your finances look healthy! Keep up your habits and review quarterly.")
+ 
+        for tip in tips:
+            st.markdown(f'<div class="advice-box">{tip}</div>', unsafe_allow_html=True)
+ 
+# ════════════════════════════════════════════
+# TAB 2 – DASHBOARD
+# ════════════════════════════════════════════
+with tab2:
+    st.markdown('<div class="section-title">Financial Dashboard</div>', unsafe_allow_html=True)
+    st.info("Upload your dataset CSV to explore analytics.")
+ 
+    uploaded = st.file_uploader("Upload Dataset CSV", type=["csv"])
+    if uploaded:
+        data = pd.read_csv(uploaded)
+        st.success(f"Loaded {len(data):,} rows × {len(data.columns)} columns")
+ 
+        col_a, col_b = st.columns(2)
+        with col_a:
+            if 'monthly_income' in data.columns:
+                st.markdown("**Monthly Income Distribution**")
+                st.bar_chart(data['monthly_income'].value_counts().head(20))
+        with col_b:
+            if 'savings_rate' in data.columns:
+                st.markdown("**Savings Rate Distribution**")
+                st.bar_chart(data['savings_rate'].value_counts().head(20))
+ 
+        if 'financial_stress_level' in data.columns:
+            st.markdown("**Financial Stress Level Counts**")
+            st.bar_chart(data['financial_stress_level'].value_counts())
+ 
+        st.markdown("**Sample Data**")
+        st.dataframe(data.head(20), use_container_width=True)
+ 
+        st.markdown("**Descriptive Statistics**")
+        st.dataframe(data.describe(), use_container_width=True)
+ 
+# ════════════════════════════════════════════
+# TAB 3 – ABOUT
+# ════════════════════════════════════════════
+with tab3:
+    st.markdown("""
+    ## 🤖 AI-Powered Personal Finance Manager
+ 
+    | Target | Type | Algorithms |
+    |---|---|---|
+    | Financial Stress Level | Classification | RandomForest, GradientBoosting, LogisticRegression, DecisionTree |
+    | Savings Goal Met | Classification | RandomForest, GradientBoosting, LogisticRegression, DecisionTree |
+    | Cash Flow Status | Classification | RandomForest, GradientBoosting, LogisticRegression, DecisionTree |
+    | Financial Advice Score | Regression | RandomForestRegressor, GradientBoostingRegressor |
+ 
+    ### 🚀 Quick Start
+    ```bash
+    pip install scikit-learn pandas numpy joblib streamlit
+    python finance_ml_model.py   # or paste into Jupyter
+    streamlit run app.py
+    ```
+    """)
